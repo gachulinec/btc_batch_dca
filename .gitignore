@@ -1,0 +1,25 @@
+# Results (large output JSON/logs)
+results/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+dist/
+*.egg-info/
+.venv/
+venv/
+env/
+.env
+
+# uv
+.uv-cache/
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+*.swp
