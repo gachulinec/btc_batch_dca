@@ -1,8 +1,13 @@
 [project]
 name = "btc-batch-dca"
 version = "0.1.0"
-description = "Batch dollar-cost-averaging strategy for BTC perpetuals — backtest, autoresearch and Monte Carlo validation."
+description = "Batch dollar-cost-averaging strategy for Bitcoin (BTCUSDT price proxy) — backtest, autoresearch and Monte Carlo validation."
 readme = "README.md"
+license = "MIT"
+authors = [
+    { name = "Juraj Fabuš", email = "juraj.fabus@uniza.sk" },
+    { name = "Daniel Gachulinec", email = "gachulinec@stud.uniza.sk" },
+]
 requires-python = ">=3.10"
 dependencies = [
     "numpy>=1.24",

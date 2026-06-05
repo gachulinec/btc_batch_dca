@@ -12,7 +12,7 @@ Key differences vs. legacy CRO version:
     from the close that hasn't formed yet).
   * New batches are NOT eligible for TP/AD in the same candle they open
     (avoids same-candle round-trip).
-  * Fee model is configurable. Default = Hyperliquid maker fee 0.015 %.
+  * Fee model is configurable. Default = maker fee 0.015 %.
   * avg_price on the first base buy now uses real CRO/BTC received
     (cost / net_qty) — fixes the legacy bug where TP fired below breakeven.
   * Hardcoded Docker data path removed — CSV path is a CLI argument.
@@ -124,7 +124,7 @@ def run_backtest(candles: list, cfg: dict, track_equity: bool = False) -> dict:
         return usd + open_val + dust * price
 
     def buy_at(fill_price: float, qty: float, fee: float):
-        """USD-margin fee model (correct for perpetual futures): receive the
+        """USD-margin fee model: receive the
         exact qty ordered, pay fee in USD on top of the notional. The cost
         basis returned includes the buy fee so downstream TP triggers
         (avg_price × (1+tp)) realise true post-fee USD breakeven.
@@ -389,7 +389,7 @@ def print_result(r: dict, label: str = "") -> None:
 # All presets run pure-strategy mode (fee_pct=0, no dust) — matches the
 # colleague's reference backtest methodology where only the strategy itself
 # is tested, without exchange friction modeling. For realistic forward
-# expectation, expect ~1-2 pp p.a. drag from fees+slippage on real Hyperliquid.
+# expectation, expect ~1-2 pp p.a. drag from fees+slippage on a live venue.
 
 BTC_PRESETS = {
     "btc_cro_optimum": {

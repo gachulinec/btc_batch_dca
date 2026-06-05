@@ -42,8 +42,8 @@ RESULTS.mkdir(exist_ok=True)
 
 
 # ─── BTC winners from synchronised May 2025 → May 2026 autoresearch ──────────
-# 52-week Monday-aligned window (2025-05-19 → 2026-05-18 UTC) on Binance Futures
-# BTCUSDT perp data, with 1D and 1W aggregated from the same 1h source.
+# 52-week Monday-aligned window (2025-05-19 → 2026-05-18 UTC) on Binance BTCUSDT
+# klines (Bitcoin price proxy), with 1D and 1W aggregated from the same 1h source.
 BTC_WINNERS = {
     "btc_1h_winner": {
         "csv": "BTC_1h.csv",

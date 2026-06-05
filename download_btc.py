@@ -1,5 +1,5 @@
 """
-Download 1h BTCUSDT perpetual candles from Binance Futures and derive
+Download 1h BTCUSDT klines (Bitcoin price proxy) and derive
 synchronised 1D and 1W series by aggregation.
 
 A single 1h fetch is the source of truth — the 1D and 1W CSVs are computed
@@ -127,7 +127,7 @@ def write_csv(rows: list, path: pathlib.Path) -> None:
 def main() -> None:
     start_iso = dt.datetime.fromtimestamp(START_MS / 1000, tz=dt.timezone.utc).isoformat()
     end_iso = dt.datetime.fromtimestamp(END_MS / 1000, tz=dt.timezone.utc).isoformat()
-    print(f"Downloading {SYMBOL} 1h candles from Binance Futures")
+    print(f"Downloading {SYMBOL} 1h klines (Bitcoin price proxy)")
     print(f"  window: {start_iso} → {end_iso}")
 
     hourly = fetch_1h(START_MS, END_MS)
