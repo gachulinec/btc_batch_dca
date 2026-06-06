@@ -38,7 +38,7 @@ from tqdm import tqdm
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 from backtest import load_candles, run_backtest
-from monte_carlo import BTC_WINNERS, filter_period
+from autoresearch import load_winners, WINNERS_PATH
 
 
 HERE = pathlib.Path(__file__).parent
@@ -121,9 +121,13 @@ def main():
     p.add_argument("--seed-base", type=int, default=42)
     args = p.parse_args()
 
-    spec = BTC_WINNERS["btc_1h_winner"]
-    candles = filter_period(load_candles(str(DATA / spec["csv"])))
-    cfg = spec["cfg"]
+    if not WINNERS_PATH.exists():
+        sys.exit("No results/winners.json. Run the sweep first: uv run autoresearch.py --tf 1h")
+    winners = load_winners()
+    if "1h" not in winners:
+        sys.exit("No 1h winner in results/winners.json. Run: uv run autoresearch.py --tf 1h")
+    cfg = winners["1h"]["cfg"]
+    candles = load_candles(str(DATA / "BTC_1h.csv"))
 
     last_close = candles[-1]["close"]
     last_ts    = candles[-1]["ts"]
@@ -235,7 +239,8 @@ def main():
         "statistics": stats,
     }
 
-    out_path = RESULTS / "mc_future_1h.json"
+    label = f"{args.horizon // 720}m" if args.horizon % 720 == 0 else f"{args.horizon}bars"
+    out_path = RESULTS / f"mc_future_1h_{label}.json"
     with out_path.open("w") as f:
         json.dump(out, f, indent=2)
     print(f"\nSaved → {out_path}")

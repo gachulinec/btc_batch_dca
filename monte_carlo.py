@@ -1,4 +1,4 @@
-"""Monte Carlo simulation for cro_bot Batch DCA strategy.
+"""Monte Carlo simulation for the Batch DCA strategy.
 
 Two complementary MC techniques on the closed-trade P&L list:
 
@@ -17,22 +17,25 @@ Inspired by gaugau3000/mc_sim_fin methodology. Reports:
   - probability of positive return
   - 5th / 95th percentile of final equity (confidence interval)
 
+The winning configurations are read from results/winners.json (produced by the
+autoresearch sweep) and run on the whole downloaded CSV — no hardcoded configs
+or date window, so the analysis follows whatever data download_btc.py fetched.
+
 Usage:
-    uv run cro_bot/monte_carlo.py
+    uv run monte_carlo.py            # needs results/winners.json (run autoresearch first)
 """
 
 import argparse
-import datetime
 import json
 import pathlib
 import sys
 import time
-from dataclasses import dataclass
 
 import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 from backtest import load_candles, run_backtest
+from autoresearch import load_winners, WINNERS_PATH
 
 
 HERE = pathlib.Path(__file__).parent
@@ -40,71 +43,19 @@ DATA = HERE / "data"
 RESULTS = HERE / "results"
 RESULTS.mkdir(exist_ok=True)
 
-
-# ─── BTC winners from synchronised May 2025 → May 2026 autoresearch ──────────
-# 52-week Monday-aligned window (2025-05-19 → 2026-05-18 UTC) on Binance BTCUSDT
-# klines (Bitcoin price proxy), with 1D and 1W aggregated from the same 1h source.
-BTC_WINNERS = {
-    "btc_1h_winner": {
-        "csv": "BTC_1h.csv",
-        "cfg": {
-            "initial_usd":            10000,
-            "batch_quantity":         0.0005,
-            "max_batch_quantity":     0.02,    # ratio 40
-            "avg_down_pct":           3.0,
-            "take_profit_pct":        0.5,
-            "base_buy_cooldown_min":  60,
-            "fee_pct":                0.0,
-            "lot_size":               0.00001,
-            "max_open_batches":       20,
-        },
-    },
-    "btc_1d_winner": {
-        "csv": "BTC_1d.csv",
-        "cfg": {
-            "initial_usd":            3000,
-            "batch_quantity":         0.0002,
-            "max_batch_quantity":     0.006,   # ratio 30
-            "avg_down_pct":           10.0,
-            "take_profit_pct":        3.0,
-            "base_buy_cooldown_min":  1440,
-            "fee_pct":                0.0,
-            "lot_size":               0.00001,
-            "max_open_batches":       20,
-        },
-    },
-    "btc_1w_winner": {
-        "csv": "BTC_1w.csv",
-        "cfg": {
-            "initial_usd":            1000,
-            "batch_quantity":         0.002,
-            "max_batch_quantity":     0.014,   # ratio 7
-            "avg_down_pct":           15.0,
-            "take_profit_pct":        1.0,
-            "base_buy_cooldown_min":  10080,
-            "fee_pct":                0.0,
-            "lot_size":               0.00001,
-            "max_open_batches":       1,
-        },
-    },
-}
+TF_CSV = {"1h": "BTC_1h.csv", "1d": "BTC_1d.csv", "1w": "BTC_1w.csv"}
 
 
-def filter_period(candles):
-    # Monday-aligned 52-week window matching autoresearch_may2025.py
-    s = int(datetime.datetime(2025, 5, 19, tzinfo=datetime.timezone.utc).timestamp() * 1000)
-    e = int(datetime.datetime(2026, 5, 18, tzinfo=datetime.timezone.utc).timestamp() * 1000)
-    return [c for c in candles if s <= c["ts"] <= e]
-
-
-def extract_trades(name: str) -> dict:
-    spec = BTC_WINNERS[name]
-    candles = filter_period(load_candles(str(DATA / spec["csv"])))
-    r = run_backtest(candles, spec["cfg"])
+def extract_trades(tf: str, cfg: dict) -> dict:
+    """Run the winner cfg on the whole CSV for `tf` and return its closed-trade
+    P&L list plus actuals."""
+    candles = load_candles(str(DATA / TF_CSV[tf]))
+    r = run_backtest(candles, cfg)
     pnls = np.array([t["profit_usd"] for t in r["closed_trades"]], dtype=float)
     return {
-        "name": name,
-        "cfg": spec["cfg"],
+        "name": f"btc_{tf}_winner",
+        "tf": tf,
+        "cfg": cfg,
         "n_trades": len(pnls),
         "pnls": pnls,
         "actual_return_pct": r["total_return_pct"],
@@ -215,36 +166,42 @@ def print_summary(name: str, info: dict, shuffle_stats: dict, bootstrap_stats: d
     print(f"{'═'*78}")
 
 
-# ─── Main ────────────────────────────────────────────────────────────────────
+# ─── Runner ──────────────────────────────────────────────────────────────────
 
-def main():
-    p = argparse.ArgumentParser()
-    p.add_argument("--n", type=int, default=10000, help="MC iterations")
-    p.add_argument("--ruin-pct", type=float, default=50.0,
-                   help="ruin threshold as %% of initial (default 50%% = blown half)")
-    args = p.parse_args()
+def run_all(n: int = 10000, ruin_pct: float = 50.0) -> dict:
+    """Run shuffle + bootstrap MC on every winner in results/winners.json and
+    write results/monte_carlo_btc.json. Returns the full results dict."""
+    if not WINNERS_PATH.exists():
+        sys.exit(f"No winners file at {WINNERS_PATH}. Run the sweep first:\n"
+                 f"    uv run autoresearch.py --tf all\n"
+                 f"or run the whole pipeline:  uv run pipeline.py")
+    winners = load_winners()
 
-    print(f"Monte Carlo on BTC May 2025 → May 2026 winners")
-    print(f"Iterations: {args.n:,}   Ruin threshold: {args.ruin_pct}% of initial")
+    print(f"Monte Carlo on autoresearch winners ({', '.join(winners)})")
+    print(f"Iterations: {n:,}   Ruin threshold: {ruin_pct}% of initial")
 
     full_results = {}
-    for name in BTC_WINNERS:
-        info = extract_trades(name)
-        start = info["cfg"]["initial_usd"]
-        ruin = start * (1.0 - args.ruin_pct / 100.0)
+    for tf, entry in winners.items():
+        cfg = entry["cfg"]
+        info = extract_trades(tf, cfg)
+        if info["n_trades"] == 0:
+            print(f"\n  {info['name']}: 0 closed trades on this window — skipping MC.")
+            continue
+        start = cfg["initial_usd"]
+        ruin = start * (1.0 - ruin_pct / 100.0)
         actual_final = info["actual_final"]
 
         t0 = time.time()
-        sf_finals, sf_dds, sf_ruin = mc_shuffle(info["pnls"], start, ruin, args.n)
-        bs_finals, bs_dds, bs_ruin = mc_bootstrap(info["pnls"], start, ruin, args.n)
+        sf_finals, sf_dds, sf_ruin = mc_shuffle(info["pnls"], start, ruin, n)
+        bs_finals, bs_dds, bs_ruin = mc_bootstrap(info["pnls"], start, ruin, n)
         t1 = time.time()
 
         sf_stats = summarize("shuffle", sf_finals, sf_dds, sf_ruin, start, actual_final, info["actual_max_dd"])
         bs_stats = summarize("bootstrap", bs_finals, bs_dds, bs_ruin, start, actual_final, info["actual_max_dd"])
-        print_summary(name, info, sf_stats, bs_stats)
+        print_summary(info["name"], info, sf_stats, bs_stats)
         print(f"  (computed in {t1-t0:.1f}s)\n")
 
-        full_results[name] = {
+        full_results[info["name"]] = {
             "info": {k: v for k, v in info.items() if k != "pnls"},
             "shuffle": sf_stats,
             "bootstrap": bs_stats,
@@ -254,6 +211,16 @@ def main():
     with out.open("w") as f:
         json.dump(full_results, f, indent=2, default=str)
     print(f"Saved -> {out}")
+    return full_results
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("--n", type=int, default=10000, help="MC iterations")
+    p.add_argument("--ruin-pct", type=float, default=50.0,
+                   help="ruin threshold as %% of initial (default 50%% = blown half)")
+    args = p.parse_args()
+    run_all(n=args.n, ruin_pct=args.ruin_pct)
 
 
 if __name__ == "__main__":

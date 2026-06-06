@@ -28,6 +28,7 @@ HERE = pathlib.Path(__file__).parent
 DATA = HERE / "data"
 RESULTS = HERE / "results"
 RESULTS.mkdir(exist_ok=True)
+WINNERS_PATH = RESULTS / "winners.json"
 
 TIMEFRAME_CSV = {
     "1h": DATA / "BTC_1h.csv",
@@ -68,6 +69,28 @@ def build_cfg(combo: dict, timeframe: str) -> dict:
         "lot_size":               0.00001,
         "max_open_batches":       combo["max_open_batches"],
     }
+
+
+def winner_entry(results: list, timeframe: str) -> dict:
+    """Best config by total return (matches the per-TF 'best return' winner
+    selection) as a JSON-serialisable entry: full run_backtest cfg + metrics."""
+    w = max(results, key=lambda r: r["return_pct"])
+    return {
+        "cfg": build_cfg(w["combo"], timeframe),
+        "in_sample": {
+            "return_pct": w["return_pct"],
+            "alpha": w["alpha_pct"],
+            "max_dd": w["max_dd"],
+            "bnh": w["bnh_pct"],
+            "tp_sells": w["tp_sells"],
+        },
+    }
+
+
+def load_winners(path: pathlib.Path = WINNERS_PATH) -> dict:
+    """Load results/winners.json (tf -> {cfg, in_sample}) produced by the sweep."""
+    with open(path) as f:
+        return json.load(f)
 
 
 # ─── scoring ─────────────────────────────────────────────────────────────────
@@ -197,30 +220,17 @@ def validate_cross_tf(top: list, n: int = 5):
     return rows
 
 
-def main():
-    p = argparse.ArgumentParser()
-    p.add_argument("--tf", default="1d", choices=["1h", "1d", "1w"])
-    p.add_argument("--validate-cross-tf", action="store_true")
-    p.add_argument("--top-n", type=int, default=20)
-    args = p.parse_args()
-
-    top = phase1(args.tf)
-    # Tag the source TF onto each top combo for the cross-TF saver
-    for r in top:
-        r["combo"]["__source_tf__"] = args.tf
-    print_top(top, args.top_n)
-
-    # Save top-N markdown table
-    md_path = RESULTS / f"autoresearch_top{args.top_n}_{args.tf}.md"
+def _write_top_markdown(top: list, tf: str, top_n: int) -> None:
+    md_path = RESULTS / f"autoresearch_top{top_n}_{tf}.md"
     with md_path.open("w") as f:
-        f.write(f"# Autoresearch top {args.top_n} — {args.tf} BTC\n\n")
+        f.write(f"# Autoresearch top {top_n} — {tf} BTC\n\n")
         f.write(f"Sweep: {len(list(iter_combos()))} combos, sorted by composite score "
                 f"(return − 0.3×DD − zombie_penalty + 0.5×alpha)\n\n")
         f.write("| # | score | ret % | B&H % | alpha % | DD % | cap % | open | "
                 "iUSD | BQ | maxR | AD % | TP % | maxO |\n")
         f.write("|---|-------|-------|-------|---------|------|-------|------|"
                 "------|------|------|------|------|------|\n")
-        for i, r in enumerate(top[:args.top_n]):
+        for i, r in enumerate(top[:top_n]):
             c = r["combo"]
             f.write(
                 f"| {i+1} | {r['score']:+.2f} | {r['return_pct']:+.2f} | "
@@ -232,8 +242,46 @@ def main():
             )
     print(f"Saved markdown -> {md_path}")
 
-    if args.validate_cross_tf:
-        validate_cross_tf(top, n=5)
+
+def sweep_to_winners(tfs: list, top_n: int = 20, validate: bool = False) -> dict:
+    """Sweep each timeframe on the whole (downloaded) CSV, pick the best config
+    by total return, write results/winners.json, and return the winners dict
+    {tf: {cfg, in_sample}}. TFs not swept this run keep their previous winner."""
+    winners = {}
+    if WINNERS_PATH.exists():
+        try:
+            winners = load_winners()
+        except Exception:
+            winners = {}
+
+    for tf in tfs:
+        top = phase1(tf)
+        for r in top:
+            r["combo"]["__source_tf__"] = tf
+        print_top(top, top_n)
+        winners[tf] = winner_entry(top, tf)
+        ins = winners[tf]["in_sample"]
+        print(f"\n  >>> {tf.upper()} winner (max return): return={ins['return_pct']:+.2f}%  "
+              f"alpha={ins['alpha']:+.2f}  DD={ins['max_dd']:.1f}%")
+        _write_top_markdown(top, tf, top_n)
+        if validate:
+            validate_cross_tf(top, n=5)
+
+    with WINNERS_PATH.open("w") as f:
+        json.dump(winners, f, indent=2)
+    print(f"\nSaved winners -> {WINNERS_PATH}  (TFs: {', '.join(winners)})")
+    return winners
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("--tf", default="1d", choices=["1h", "1d", "1w", "all"])
+    p.add_argument("--validate-cross-tf", action="store_true")
+    p.add_argument("--top-n", type=int, default=20)
+    args = p.parse_args()
+
+    tfs = ["1h", "1d", "1w"] if args.tf == "all" else [args.tf]
+    sweep_to_winners(tfs, top_n=args.top_n, validate=args.validate_cross_tf)
 
 
 if __name__ == "__main__":
