@@ -44,6 +44,10 @@ def main():
                    help="timeframe(s) to sweep (default all; the 1h full sweep is ~hours)")
     p.add_argument("--skip-download", action="store_true",
                    help="reuse the existing data/ CSVs instead of fetching fresh")
+    p.add_argument("--end", default=None, metavar="YYYY-MM-DD",
+                   help="pin the 52-week window to the Monday of this date "
+                        "(e.g. --end 2026-05-18 reproduces the published window); "
+                        "default = most recent Monday")
     p.add_argument("--top-n", type=int, default=20, help="top-N table size for the sweep")
     p.add_argument("--mc-n", type=int, default=10000, help="Monte Carlo iterations")
     p.add_argument("--ruin-pct", type=float, default=50.0, help="MC ruin threshold (%% of initial)")
@@ -63,7 +67,7 @@ def main():
         _stage("1/3  DOWNLOAD  (skipped — reusing data/)")
     else:
         _stage("1/3  DOWNLOAD  — fresh 52-week BTCUSDT window")
-        download_btc.main()
+        download_btc.main(end=args.end)
 
     # ── 2. Autoresearch sweep -> winners.json ────────────────────────────────
     _stage(f"2/3  AUTORESEARCH  — grid sweep on {', '.join(tfs)} -> winners.json")

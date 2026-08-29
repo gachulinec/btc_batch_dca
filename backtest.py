@@ -20,15 +20,14 @@ Key differences vs. legacy CRO version:
 CSV columns required: timestamp (ms), open, high, low, close, volume
 
 Usage:
-    uv run cro_bot/backtest.py data/BTC_1h.csv --preset btc_fast
-    uv run cro_bot/backtest.py data/BTC_1d.csv --preset btc_conservative
-    uv run cro_bot/backtest.py data/BTC_1w.csv --preset btc_aggressive
+    uv run backtest.py data/BTC_1h.csv --preset btc_global_optimum --timeframe 1h
+    uv run backtest.py data/BTC_1d.csv --preset btc_cro_optimum --timeframe 1d
+    uv run backtest.py data/BTC_1w.csv --preset btc_bear_specialist --timeframe 1w
 """
 
 import argparse
 import csv
 import datetime
-import math
 from dataclasses import dataclass
 from itertools import product as iterproduct
 from typing import List, Optional
@@ -75,8 +74,8 @@ def run_backtest(candles: list, cfg: dict, track_equity: bool = False) -> dict:
     cfg keys:
       initial_usd, batch_quantity, max_batch_quantity,
       avg_down_pct, take_profit_pct,
-      base_buy_cooldown_min, fee_pct, lot_size,
-      [optional] dust_sell_threshold, max_open_batches
+      base_buy_cooldown_min, fee_pct,
+      [optional] max_open_batches, daily_base_buy_limit
 
     track_equity: when True, the result dict contains `equity_curve` — a
     list of (ts_ms, portfolio_value_usd) per candle close. Off by default
@@ -93,19 +92,17 @@ def run_backtest(candles: list, cfg: dict, track_equity: bool = False) -> dict:
     avg_down_pct = cfg["avg_down_pct"] / 100.0
     tp_pct = cfg["take_profit_pct"] / 100.0
     cooldown_ms = cfg["base_buy_cooldown_min"] * 60 * 1000
-    lot = float(cfg.get("lot_size", 0.00001))
-    dust_sell_threshold = cfg.get("dust_sell_threshold", 0.0)  # 0 = sell every candle
     max_open_batches = int(cfg.get("max_open_batches", 9_999_999))
     daily_buy_limit = int(cfg.get("daily_base_buy_limit", 9_999_999))
 
-    batches: List[Batch] = []
+    batches: List[Batch] = []         # every batch ever opened (for final metrics)
+    open_batches: List[Batch] = []    # currently-OPEN subset, insertion order
     batch_id_counter = 0
     last_base_buy_ts = -10**18
     current_day = -1
     daily_buy_count = 0
     _MS_PER_DAY = 86_400_000
 
-    dust = 0.0
     total_fees_usd = 0.0
     base_buys = 0
     avg_down_buys = 0
@@ -116,12 +113,9 @@ def run_backtest(candles: list, cfg: dict, track_equity: bool = False) -> dict:
     max_capital_utilized = 0.0
     equity_curve: list = [] if track_equity else None
 
-    def floor_to_lot(qty: float) -> float:
-        return math.floor(qty / lot) * lot
-
     def portfolio_value(price: float) -> float:
-        open_val = sum(b.quantity * price for b in batches if b.status == "OPEN")
-        return usd + open_val + dust * price
+        open_val = sum(b.quantity * price for b in open_batches)
+        return usd + open_val
 
     def buy_at(fill_price: float, qty: float, fee: float):
         """USD-margin fee model: receive the
@@ -160,7 +154,7 @@ def run_backtest(candles: list, cfg: dict, track_equity: bool = False) -> dict:
         #       advance while we're at the cap, so a fresh slot opens
         #       immediately when something closes.
         #       daily_buy_limit caps base buys per UTC day.
-        open_count = sum(1 for b in batches if b.status == "OPEN")
+        open_count = len(open_batches)
         if (open_count < max_open_batches
                 and daily_buy_count < daily_buy_limit
                 and (ts - last_base_buy_ts) >= cooldown_ms):
@@ -179,14 +173,14 @@ def run_backtest(candles: list, cfg: dict, track_equity: bool = False) -> dict:
                         open_idx=i,
                     )
                     batches.append(new_batch)
+                    open_batches.append(new_batch)
                     last_base_buy_ts = ts
                     base_buys += 1
                     daily_buy_count += 1
 
         # ── 2. Take-profit limit fills (price reached avg*(1+tp) during candle)
-        for b in batches:
-            if b.status != "OPEN":
-                continue
+        closed_this_candle = False
+        for b in open_batches:
             if b.open_idx == i:
                 continue  # new batch this candle — wait until next candle
             tp_limit = b.avg_price * (1 + tp_pct)
@@ -203,11 +197,12 @@ def run_backtest(candles: list, cfg: dict, track_equity: bool = False) -> dict:
                 b.close_ts = ts
                 b.status = "CLOSED"
                 tp_sells += 1
+                closed_this_candle = True
+        if closed_this_candle:
+            open_batches = [b for b in open_batches if b.status == "OPEN"]
 
         # ── 3. Average-down limit fills (price reached avg*(1-ad) during candle)
-        for b in batches:
-            if b.status != "OPEN":
-                continue
+        for b in open_batches:
             if b.open_idx == i:
                 continue
             if b.quantity >= max_qty:
@@ -230,17 +225,6 @@ def run_backtest(candles: list, cfg: dict, track_equity: bool = False) -> dict:
                 b.cost_usd = total_cost
                 b.buy_count += 1
                 avg_down_buys += 1
-
-        # ── 4. Dust handling (insignificant for BTC; threshold=0 means skip)
-        if dust_sell_threshold > 0 and dust >= dust_sell_threshold:
-            sellable = floor_to_lot(dust)
-            if sellable > 0:
-                revenue = sellable * c
-                # Dust sold at market close → taker
-                fee_usd = revenue * taker_fee
-                usd += revenue - fee_usd
-                total_fees_usd += fee_usd
-                dust -= sellable
 
         # ── tracking
         pv = portfolio_value(c)
@@ -265,8 +249,7 @@ def run_backtest(candles: list, cfg: dict, track_equity: bool = False) -> dict:
     closed_batches = [b for b in batches if b.status == "CLOSED"]
 
     open_value = sum(b.quantity * last_price for b in open_batches)
-    dust_value = dust * last_price
-    final_value = usd + open_value + dust_value
+    final_value = usd + open_value
 
     net_profit = final_value - cfg["initial_usd"]
     total_return_pct = net_profit / cfg["initial_usd"] * 100
@@ -316,8 +299,6 @@ def run_backtest(candles: list, cfg: dict, track_equity: bool = False) -> dict:
         "total_return_pct": total_return_pct,
         "usd_balance": usd,
         "open_value": open_value,
-        "dust_value": dust_value,
-        "dust_asset": dust,
         "base_buys": base_buys,
         "avg_down_buys": avg_down_buys,
         "tp_sells": tp_sells,
@@ -455,8 +436,8 @@ def main():
 
     candles = load_candles(args.csv)
     print(f"Loaded {len(candles)} candles from {args.csv}")
-    print(f"  range: {datetime.datetime.utcfromtimestamp(candles[0]['ts']//1000):%Y-%m-%d} "
-          f"-> {datetime.datetime.utcfromtimestamp(candles[-1]['ts']//1000):%Y-%m-%d}")
+    print(f"  range: {datetime.datetime.fromtimestamp(candles[0]['ts']//1000, tz=datetime.timezone.utc):%Y-%m-%d} "
+          f"-> {datetime.datetime.fromtimestamp(candles[-1]['ts']//1000, tz=datetime.timezone.utc):%Y-%m-%d}")
     print(f"  first close: {candles[0]['close']:.2f}   last close: {candles[-1]['close']:.2f}")
 
     if args.preset:

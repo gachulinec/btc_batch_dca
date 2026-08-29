@@ -1,6 +1,6 @@
 """Bar-level OHLC permutation for Monte Carlo permutation testing (MCPT).
 
-Adapted from neurotrader888/mcpt (MIT) to operate on the cro_bot candle
+Adapted from neurotrader888/mcpt (MIT) to operate on this project's candle
 format (list[dict] with ts/open/high/low/close).
 
 Algorithm
@@ -40,9 +40,12 @@ def get_permutation(
     Bars [0, start_index] are kept as-is; bars (start_index, n) are
     reconstructed from shuffled intrabar + gap components.
     """
-    assert start_index >= 0
+    if start_index < 0:
+        raise ValueError(f"start_index must be >= 0, got {start_index}")
     n = len(candles)
-    assert n > start_index + 1, "need at least 2 bars after start_index"
+    if n <= start_index + 1:
+        raise ValueError(f"need at least 2 bars after start_index "
+                         f"(got {n} candles, start_index={start_index})")
 
     rng = np.random.default_rng(seed)
 

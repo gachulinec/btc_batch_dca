@@ -62,7 +62,6 @@ so the buy-and-hold benchmark is identical to four decimal places across 1h / 1D
 | `bar_permute.py` | Aronson-style OHLC permutation kernel (used by the MCPT) |
 | `mcpt_btc_1h.py` | Monte Carlo permutation test (in-sample significance) on the 1h winner |
 | `mc_future_1h.py` | Block-bootstrap forward projection (1 / 3 / 6-month horizons) |
-| `verify_top50_no_fees.py` | Cross-check the top-50 sweep configs with `fee_pct = 0` |
 | `run_btc_grid.py` | Quick runner for the named example presets |
 
 This repository ships the **pipeline only** — no data or precomputed results are
@@ -74,7 +73,8 @@ pipeline.
 
 The paper reports a fixed 52-week bear-market window (B&H −27.23 % across all three
 timeframes, entry $106 407.5 → exit $77 430.4). A fresh `pipeline.py` run uses the
-current window instead and will produce different numbers. The paper's per-timeframe
+current window instead and will produce different numbers; to reproduce the paper
+window exactly, pin it with `uv run pipeline.py --end 2026-05-18`. The paper's per-timeframe
 winners, pure-strategy mode (`fee_pct = 0`):
 
 | TF | B&H | Strategy | Alpha | Max DD |

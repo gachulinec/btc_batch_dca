@@ -6,9 +6,8 @@ historical (r_o, r_h, r_l, r_c) tuples in blocks of 24 consecutive hours
 block sampling preserves intraday volatility clustering, which plain
 bar-by-bar bootstrap would destroy.
 
-Each synthetic path starts from the last real close ($77 430.4 from our
-dataset, 2026-05-18 00:00 UTC) and inherits its timestamps by extending the
-real series by +1h per bar.
+Each synthetic path starts from the last real close of the downloaded window
+and inherits its timestamps by extending the real series by +1h per bar.
 
 The full 1h winner strategy config is run on each synthetic future. The
 output is a distribution of forecast metrics (return, max DD, MAR, trade

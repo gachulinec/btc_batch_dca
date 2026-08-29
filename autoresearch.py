@@ -1,7 +1,7 @@
 """
-Autoresearch parameter sweep for cro_bot BTC strategy.
+Autoresearch parameter sweep for the BTC batch DCA strategy.
 
-Sweeps the 6-D parameter space, scores each combination, ranks results, and
+Sweeps the 6-D parameter space, ranks results by total return, and
 writes the top-N table to disk. Optionally validates the top 5 on other
 timeframes.
 
@@ -9,8 +9,8 @@ In-sample optimization on full dataset — acknowledged curve-fit risk
 (per user request, no walk-forward).
 
 Usage:
-    uv run cro_bot/autoresearch.py                       # 1D grid only
-    uv run cro_bot/autoresearch.py --validate-cross-tf   # + 1h/1w validation of top 5
+    uv run autoresearch.py                       # 1D grid only
+    uv run autoresearch.py --validate-cross-tf   # + 1h/1w validation of top 5
 """
 
 import argparse
@@ -93,24 +93,6 @@ def load_winners(path: pathlib.Path = WINNERS_PATH) -> dict:
         return json.load(f)
 
 
-# ─── scoring ─────────────────────────────────────────────────────────────────
-
-def score(result: dict) -> float:
-    """Composite score: return - 0.3*DD - zombie_penalty + alpha_bonus.
-    Higher is better."""
-    ret = result["total_return_pct"]
-    dd = result["max_drawdown"]
-    open_n = result["open_batches"]
-    max_open = result["cfg"]["max_open_batches"]
-    alpha = ret - result["bnh_return_pct"]
-
-    zombie_pct = open_n / max_open
-    zombie_penalty = 50.0 * zombie_pct
-    alpha_bonus = 0.5 * alpha
-
-    return ret - 0.3 * dd - zombie_penalty + alpha_bonus
-
-
 # ─── phase 1: coarse grid ────────────────────────────────────────────────────
 
 def phase1(timeframe: str = "1d"):
@@ -126,12 +108,10 @@ def phase1(timeframe: str = "1d"):
         try:
             r = run_backtest(candles, cfg)
         except Exception as e:
-            results.append({"combo": combo, "error": str(e), "score": float("-inf")})
+            results.append({"combo": combo, "error": str(e)})
             continue
-        s = score(r)
         results.append({
             "combo": combo,
-            "score": s,
             "return_pct": r["total_return_pct"],
             "bnh_pct": r["bnh_return_pct"],
             "alpha_pct": r["total_return_pct"] - r["bnh_return_pct"],
@@ -153,9 +133,17 @@ def phase1(timeframe: str = "1d"):
     elapsed = time.time() - t0
     print(f"Phase 1 done in {elapsed:.0f}s ({elapsed/len(combos)*1000:.1f} ms/combo)")
 
-    # Rank
-    valid = [r for r in results if r["score"] != float("-inf")]
-    valid.sort(key=lambda r: r["score"], reverse=True)
+    # Surface any failed combos instead of silently dropping them — a nonzero
+    # count means a regression in the engine, not a bad parameter set.
+    failed = [r for r in results if "error" in r]
+    if failed:
+        print(f"  WARNING: {len(failed)}/{len(combos)} combos failed during the sweep")
+        for msg in sorted(set(r["error"] for r in failed))[:5]:
+            print(f"    - {msg}")
+
+    # Rank by total return — the same criterion used to pick the winner.
+    valid = [r for r in results if "error" not in r]
+    valid.sort(key=lambda r: r["return_pct"], reverse=True)
 
     # Save full results
     out = RESULTS / f"autoresearch_{timeframe}_full.json"
@@ -168,16 +156,16 @@ def phase1(timeframe: str = "1d"):
 
 def print_top(results: list, n: int = 20):
     print(f"\n{'═'*120}")
-    print(f"TOP {n}  (sorted by composite score)")
+    print(f"TOP {n}  (sorted by total return)")
     print(f"{'─'*120}")
-    print(f"{'#':>3}  {'score':>7}  {'ret%':>7}  {'B&H%':>6}  {'alpha':>7}  "
+    print(f"{'#':>3}  {'ret%':>7}  {'B&H%':>6}  {'alpha':>7}  "
           f"{'DD%':>5}  {'cap%':>5}  {'open':>4}  "
           f"{'iUSD':>5}  {'BQ':>8}  {'maxR':>4}  {'AD%':>4}  {'TP%':>5}  {'maxO':>4}")
     print(f"{'─'*120}")
     for i, r in enumerate(results[:n]):
         c = r["combo"]
         print(
-            f"{i+1:>3}  {r['score']:>+7.2f}  {r['return_pct']:>+7.2f}  "
+            f"{i+1:>3}  {r['return_pct']:>+7.2f}  "
             f"{r['bnh_pct']:>+6.1f}  {r['alpha_pct']:>+7.2f}  "
             f"{r['max_dd']:>5.1f}  {r['max_cap_pct']:>5.1f}  {r['open_at_end']:>4d}  "
             f"{c['initial_usd']:>5d}  {c['batch_quantity']:>8.5f}  "
@@ -224,16 +212,15 @@ def _write_top_markdown(top: list, tf: str, top_n: int) -> None:
     md_path = RESULTS / f"autoresearch_top{top_n}_{tf}.md"
     with md_path.open("w") as f:
         f.write(f"# Autoresearch top {top_n} — {tf} BTC\n\n")
-        f.write(f"Sweep: {len(list(iter_combos()))} combos, sorted by composite score "
-                f"(return − 0.3×DD − zombie_penalty + 0.5×alpha)\n\n")
-        f.write("| # | score | ret % | B&H % | alpha % | DD % | cap % | open | "
+        f.write(f"Sweep: {len(list(iter_combos()))} combos, sorted by total return\n\n")
+        f.write("| # | ret % | B&H % | alpha % | DD % | cap % | open | "
                 "iUSD | BQ | maxR | AD % | TP % | maxO |\n")
-        f.write("|---|-------|-------|-------|---------|------|-------|------|"
+        f.write("|---|-------|-------|---------|------|-------|------|"
                 "------|------|------|------|------|------|\n")
         for i, r in enumerate(top[:top_n]):
             c = r["combo"]
             f.write(
-                f"| {i+1} | {r['score']:+.2f} | {r['return_pct']:+.2f} | "
+                f"| {i+1} | {r['return_pct']:+.2f} | "
                 f"{r['bnh_pct']:+.1f} | {r['alpha_pct']:+.2f} | {r['max_dd']:.1f} | "
                 f"{r['max_cap_pct']:.1f} | {r['open_at_end']} | "
                 f"{c['initial_usd']} | {c['batch_quantity']:.5f} | "
