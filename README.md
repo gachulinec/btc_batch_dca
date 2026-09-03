@@ -28,7 +28,7 @@ uv run autoresearch.py --tf all --top-n 30      # grid sweep -> results/winners.
 uv run monte_carlo.py                           # shuffle + bootstrap on the winners
 uv run mcpt_btc_1h.py --n 2000                  # in-sample MCPT on the 1h winner (~37 min)
 uv run mc_future_1h.py --n 2000 --horizon 2160  # block-bootstrap forward projection (3 months)
-uv run backtest.py data/BTC_1d.csv --preset btc_global_optimum --timeframe 1d   # single backtest
+uv run backtest.py data/BTC_1d.csv --preset btc_1d_winner --timeframe 1d        # single backtest (paper 1D winner)
 ```
 
 ## How it fits together
@@ -62,7 +62,7 @@ so the buy-and-hold benchmark is identical to four decimal places across 1h / 1D
 | `bar_permute.py` | Aronson-style OHLC permutation kernel (used by the MCPT) |
 | `mcpt_btc_1h.py` | Monte Carlo permutation test (in-sample significance) on the 1h winner |
 | `mc_future_1h.py` | Block-bootstrap forward projection (1 / 3 / 6-month horizons) |
-| `run_btc_grid.py` | Quick runner for the named example presets |
+| `run_btc_grid.py` | Quick runner for the three paper-winner presets (`btc_1h_winner`, `btc_1d_winner`, `btc_1w_winner`) across all timeframes |
 
 This repository ships the **pipeline only** — no data or precomputed results are
 committed. `data/` (downloaded OHLCV) and `results/` (winners, sweeps, Monte Carlo,

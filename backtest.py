@@ -20,9 +20,9 @@ Key differences vs. legacy CRO version:
 CSV columns required: timestamp (ms), open, high, low, close, volume
 
 Usage:
-    uv run backtest.py data/BTC_1h.csv --preset btc_global_optimum --timeframe 1h
-    uv run backtest.py data/BTC_1d.csv --preset btc_cro_optimum --timeframe 1d
-    uv run backtest.py data/BTC_1w.csv --preset btc_bear_specialist --timeframe 1w
+    uv run backtest.py data/BTC_1h.csv --preset btc_1h_winner --timeframe 1h
+    uv run backtest.py data/BTC_1d.csv --preset btc_1d_winner --timeframe 1d
+    uv run backtest.py data/BTC_1w.csv --preset btc_1w_winner --timeframe 1w
 """
 
 import argparse
@@ -367,60 +367,61 @@ def print_result(r: dict, label: str = "") -> None:
 
 
 # ─── presets ─────────────────────────────────────────────────────────────────
-# All presets run pure-strategy mode (fee_pct=0, no dust) — matches the
-# colleague's reference backtest methodology where only the strategy itself
-# is tested, without exchange friction modeling. For realistic forward
-# expectation, expect ~1-2 pp p.a. drag from fees+slippage on a live venue.
+# All presets run pure-strategy mode (fee_pct=0, no dust): only the strategy
+# itself is tested, without exchange friction modelling.
+#
+# The three presets are the per-timeframe winners of the 164 640-combination
+# grid sweep on the published window (2025-05-19 -> 2026-05-18), ranked by
+# total return (paper Tables 4-6). Each was found on its own timeframe;
+# build_cfg() only swaps the base-buy cooldown when a preset is run on
+# another timeframe.
 
 BTC_PRESETS = {
-    "btc_cro_optimum": {
-        "initial_usd": 1000,
-        "batch_quantity": 0.0004,
-        "max_batch_quantity": 0.004,
-        "avg_down_pct": 10.0,
-        "take_profit_pct": 2.0,
-        "base_buy_cooldown_min": 240,
-        "fee_pct": 0.0,
-        "lot_size": 0.00001,
-        "max_open_batches": 5,
-    },
-    "btc_global_optimum": {
-        "initial_usd": 1000,
+    # 1h winner: +13.24 % return, +40.47 pp alpha, 23.4 % max DD, 2 854 TPs
+    "btc_1h_winner": {
+        "initial_usd": 10000,
         "batch_quantity": 0.0005,
-        "max_batch_quantity": 0.0025,
-        "avg_down_pct": 10.0,
-        "take_profit_pct": 7.0,
+        "max_batch_quantity": 0.02,        # ratio R = 40
+        "avg_down_pct": 3.0,
+        "take_profit_pct": 0.5,
         "base_buy_cooldown_min": 60,
         "fee_pct": 0.0,
         "lot_size": 0.00001,
-        "max_open_batches": 10,
+        "max_open_batches": 20,
     },
-    # Bear-market specialist found in 2025-2026 sweep
-    "btc_bear_specialist": {
-        "initial_usd": 5000,
-        "batch_quantity": 0.002,
-        "max_batch_quantity": 0.08,
-        "avg_down_pct": 7.0,
+    # 1D winner: +11.26 % return, +38.49 pp alpha, 12.7 % max DD, 260 TPs
+    "btc_1d_winner": {
+        "initial_usd": 3000,
+        "batch_quantity": 0.0002,
+        "max_batch_quantity": 0.006,       # ratio R = 30
+        "avg_down_pct": 10.0,
         "take_profit_pct": 3.0,
         "base_buy_cooldown_min": 1440,
+        "fee_pct": 0.0,
+        "lot_size": 0.00001,
+        "max_open_batches": 20,
+    },
+    # 1W winner: +4.27 % return, +31.50 pp alpha, 10.7 % max DD, 14 TPs
+    "btc_1w_winner": {
+        "initial_usd": 1000,
+        "batch_quantity": 0.002,
+        "max_batch_quantity": 0.014,       # ratio R = 7
+        "avg_down_pct": 15.0,
+        "take_profit_pct": 1.0,
+        "base_buy_cooldown_min": 10080,
         "fee_pct": 0.0,
         "lot_size": 0.00001,
         "max_open_batches": 1,
     },
 }
 
-# Per-TF cooldown overrides (each entry is one candle worth).
-TIMEFRAME_COOLDOWN_MIN = {
-    "1h": {"cro_optimum": 240,   "global_optimum": 60,    "bear_specialist": 60},
-    "1d": {"cro_optimum": 4320,  "global_optimum": 1440,  "bear_specialist": 1440},
-    "1w": {"cro_optimum": 20160, "global_optimum": 10080, "bear_specialist": 10080},
-}
+# Base-buy cooldown = one candle of the timeframe (same as the grid sweep).
+TIMEFRAME_COOLDOWN_MIN = {"1h": 60, "1d": 1440, "1w": 10080}
 
 
 def build_cfg(preset_name: str, timeframe: str) -> dict:
     base = dict(BTC_PRESETS[preset_name])
-    flavor = preset_name.replace("btc_", "")
-    base["base_buy_cooldown_min"] = TIMEFRAME_COOLDOWN_MIN[timeframe][flavor]
+    base["base_buy_cooldown_min"] = TIMEFRAME_COOLDOWN_MIN[timeframe]
     return base
 
 
